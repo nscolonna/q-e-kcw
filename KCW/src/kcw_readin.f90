@@ -25,7 +25,7 @@ SUBROUTINE kcw_readin()
   USE control_lr,         ONLY : lgamma, lrpa
   USE qpoint,             ONLY : nksq
   USE io_files,           ONLY : tmp_dir, prefix, check_tempdir
-  USE noncollin_module,   ONLY : noncolin,domag
+  USE noncollin_module,   ONLY : noncolin, domag, npol
   USE read_cards_module,  ONLY : read_cards
   USE io_global,          ONLY : ionode
   USE mp_global,          ONLY : intra_image_comm 
@@ -37,6 +37,7 @@ SUBROUTINE kcw_readin()
   USE input_parameters,   ONLY : assume_isolated
   USE martyna_tuckerman,  ONLY : do_comp_mt
   USE exx_base,           ONLY : x_gamma_extrapolation
+  USE mp_pools,           ONLY : npool
   USE xc_lib,             ONLY : xclib_dft_is
   USE upf_utils,          ONLY : imatches
   !
@@ -323,7 +324,7 @@ SUBROUTINE kcw_readin()
   ENDIF
   !
   IF (noncolin .AND. corr_sc) &
-    CALL errore('kcw_readin', 'which_odd="ki | pkipz" not implemented for the noncollinear case', npool)
+    CALL errore('kcw_readin', 'which_odd="ki | pkipz" not implemented for the noncollinear case', npol)
   ! 
   IF (do_comp_mt_kcw .AND. mp1*mp2*mp3 /= 1) THEN 
      CALL infomsg('kcw_readin','WARNING: "do_comp_mt" set to FALSE. "l_vcut" set to TRUE instead')
