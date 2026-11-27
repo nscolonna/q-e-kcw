@@ -38,7 +38,6 @@ SUBROUTINE ks_hamiltonian (evc, ik, h_dim, eigvl_out)
   USE gvecw,                ONLY : gcutw
   USE klist,                ONLY : init_igk, xk, nkstot
   USE mp,                   ONLY : mp_sum
-  USE constants,            ONLY : rytoev
   USE control_kcw,          ONLY : Hamlt, calculation, spin_component, check_ks
   USE lsda_mod,             ONLY : nspin
   USE noncollin_module,     ONLY : npol
@@ -65,6 +64,7 @@ SUBROUTINE ks_hamiltonian (evc, ik, h_dim, eigvl_out)
   INTEGER :: iband, jband, ig, ik_eff
   !
   INTEGER, EXTERNAL :: global_kpoint_index
+  !
   !
   CALL allocate_bec_type_acc ( nkb, h_dim, becp, intra_bgrp_comm )
   !

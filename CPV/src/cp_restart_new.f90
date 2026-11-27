@@ -81,6 +81,7 @@ MODULE cp_restart_new
                                            amass, iforce, ityp 
       USE funct,                    ONLY : get_dft_name, dft_is_nonlocc, get_nonlocc_name
       USE xc_lib,                   ONLY : xclib_dft_is, xclib_get_exx_fraction, &
+                                           xclib_get_exx_lr_fraction, xclib_get_id, &
                                            get_screening_parameter
       USE ldaU_cp,                  ONLY : lda_plus_U, ns, Hubbard_l, Hubbard_n, &
                                            Hubbard_lmax, Hubbard_U
@@ -304,7 +305,7 @@ MODULE cp_restart_new
 !-------------------------------------------------------------------------------
 ! ... XC FUNCTIONAL
 !-------------------------------------------------------------------------------
-        dft_name = get_dft_name()
+        dft_name = ADJUSTL(get_dft_name())
         IF ( lda_plus_U) THEN
            ALLOCATE (dftU_) 
            is_hubbard(:) = (Hubbard_U(:) > 0.0_dp)
@@ -315,9 +316,18 @@ MODULE cp_restart_new
         !
         IF (xclib_dft_is('hybrid'))  THEN 
            ALLOCATE (hybrid_) 
-           CALL qexsd_init_hybrid(OBJ = hybrid_, DFT_IS_HYBRID = .TRUE. , ECUTFOCK = ecutwfc, &
-                                 EXX_FRACTION = xclib_get_exx_fraction(), SCREENING_PARAMETER = get_screening_parameter(),&
-                                 EXXDIV_TREATMENT = 'none',  X_GAMMA_EXTRAPOLATION = .FALSE.) 
+           ! ... exx_lr_fraction is written only for the CAM kernel
+           IF ( xclib_get_id('GGA','EXCH') == 52 ) THEN
+              CALL qexsd_init_hybrid(OBJ = hybrid_, DFT_IS_HYBRID = .TRUE. , ECUTFOCK = ecutwfc, &
+                                   EXX_FRACTION = xclib_get_exx_fraction(), EXX_LR_FRACTION = xclib_get_exx_lr_fraction(), &
+                                   SCREENING_PARAMETER = get_screening_parameter(),&
+                                   EXXDIV_TREATMENT = 'none',  X_GAMMA_EXTRAPOLATION = .FALSE.)
+           ELSE
+              CALL qexsd_init_hybrid(OBJ = hybrid_, DFT_IS_HYBRID = .TRUE. , ECUTFOCK = ecutwfc, &
+                                   EXX_FRACTION = xclib_get_exx_fraction(), &
+                                   SCREENING_PARAMETER = get_screening_parameter(),&
+                                   EXXDIV_TREATMENT = 'none',  X_GAMMA_EXTRAPOLATION = .FALSE.)
+           END IF
         END IF 
         empirical_vdW = ( TRIM(vdw_corr) /= 'none' )  
         IF ( empirical_vdW .OR. dft_is_nonlocc() ) THEN 
@@ -578,7 +588,7 @@ MODULE cp_restart_new
       USE cell_base,                ONLY : ibrav, alat, s_to_r, r_to_s
       USE ions_base,                ONLY : nsp, nat, na, atm, zv, &
                                            ityp, ions_cofmass
-      USE gvect,       ONLY : ig_l2g, mill
+      USE gvect,                    ONLY : ig_l2g, mill
       USE cp_main_variables,        ONLY : nprint_nfi
       USE ldaU_cp,                  ONLY : lda_plus_U, ns, Hubbard_l, Hubbard_n, &
                                            Hubbard_lmax, Hubbard_U
@@ -683,7 +693,7 @@ MODULE cp_restart_new
       CHARACTER(LEN=32) :: exxdiv_treatment, Hubbard_projectors
       LOGICAL :: ldftd3
       INTEGER :: nq1, nq2, nq3, lda_plus_U_kind
-      REAL(dp):: exx_fraction, screening_parameter, ecutfock, ecutvcut,local_thr
+      REAL(dp):: exx_fraction, exx_lr_fraction, screening_parameter, ecutfock, ecutvcut,local_thr
       LOGICAL :: x_gamma_extrapolation, use_ace
       INTEGER :: nbndproj
       REAL(dp):: hubbard_dum(3,nsp), hubba_dum(nsp), hubba_dum_dum(1,1,1) 
@@ -696,6 +706,9 @@ MODULE cp_restart_new
       !
       dirname = restart_dir(ndr)
       filename= xmlfile(ndr)
+      exx_fraction = -1.0_DP
+      exx_lr_fraction = -1.0E6_DP
+      screening_parameter = -1.0_DP
       INQUIRE ( file=filename, exist=found )
       IF (.NOT. found ) &
          CALL errore ('cp_readfile', 'xml data file not found', 1)
@@ -787,7 +800,7 @@ MODULE cp_restart_new
            ngm_g, ngms_g, npw_g, b1, b2, b3 )
 
       CALL qexsd_copy_dft ( output_obj%dft, nsp, atm, dft_name, &
-           nq1, nq2, nq3, ecutfock, exx_fraction, screening_parameter, &
+           nq1, nq2, nq3, ecutfock, exx_fraction, exx_lr_fraction, screening_parameter, &
            exxdiv_treatment, x_gamma_extrapolation, ecutvcut, local_thr, use_ace, nbndproj, &
            lda_plus_U, bool_dum,lda_plus_U_kind, Hubbard_projectors, Hubbard_n, Hubbard_l, Hubbard_lmax,Hubbard_dum, &
            hub_l2_dum, hub_l2_dum, hub_l2_dum, hub_l2_dum, backall_dum, hub_lmax_back_dum, hubba_dum, & 
@@ -802,7 +815,8 @@ MODULE cp_restart_new
       IF ( lsda_ .AND. (nspin /= 2) ) CALL errore('cp_readfile','wrong spin',1)
       !
       nbnd_ = nupdwn(1)
-      ALLOCATE( occ_(nbnd_, nspin), et_(nbnd_, nspin) )
+      ! Note: occ_ and et_ are allocated inside qexsd_copy_band_structure
+      !       et_ is allocated as ACC variable 
       CALL qexsd_copy_band_structure( output_obj%band_structure, lsda_, &
            nk_, isk_, nbnd, nbnd_up, nbnd_dw, nelec_, xk, &
            wk_, occ_, ef, ef_up, ef_dw, et_ )
@@ -813,6 +827,7 @@ MODULE cp_restart_new
          occ0(ib:ib+nb-1) = occ_(1:nb,iss)
       END DO
       occm(:) = occ0(:)
+      !$acc exit data delete(et_)
       DEALLOCATE (occ_, et_)
       !
       DO iss = 1, nspin
@@ -1138,7 +1153,7 @@ MODULE cp_restart_new
     USE mp_bands,           ONLY : me_bgrp, root_bgrp, intra_bgrp_comm
     USE electrons_base,     ONLY : iupdwn, nupdwn
     USE gvecw,              ONLY : ngw, ngw_g
-    USE gvect,              ONLY : ig_l2g
+    USE gvect,              ONLY : ig_l2g, mill
     !
     INTEGER,               INTENT(IN)  :: ndr
     INTEGER,               INTENT(IN)  :: ik, iss, nk, nspin
@@ -1146,7 +1161,7 @@ MODULE cp_restart_new
     COMPLEX(DP),           INTENT(OUT) :: c2(:,:)
     INTEGER, OPTIONAL,     INTENT(OUT) :: ierr
     !
-    INTEGER            :: ib, nb, nbnd, is_, npol
+    INTEGER            :: ig, ib, nb, nbnd, is_, npol
     INTEGER,ALLOCATABLE:: mill_k(:,:)
     CHARACTER(LEN=320) :: filename
     REAL(DP)           :: scalef, xk(3), b1(3), b2(3), b3(3)
@@ -1163,7 +1178,14 @@ MODULE cp_restart_new
     nb = nupdwn(iss)
     ! next two lines workaround for bogus complaint due to intent(in)
     is_= iss
+    !
+    ! ... mill_k(:,i) contains Miller indices for (k+G)_i (k=0 in CP)
+    ! ... they are used to reorder and distribute wavefunctions
+    !
     ALLOCATE ( mill_k(3,ngw) )
+    DO ig = 1, ngw
+       mill_k(:,ig) = mill(:,ig)
+    END DO
     !
     ! the first processor of each "band group" reads the wave function,
     ! distributes it to the other processors in the same band group

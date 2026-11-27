@@ -37,7 +37,6 @@ SUBROUTINE kcw_readin()
   USE input_parameters,   ONLY : assume_isolated
   USE martyna_tuckerman,  ONLY : do_comp_mt
   USE exx_base,           ONLY : x_gamma_extrapolation
-  USE mp_pools,           ONLY : npool
   USE xc_lib,             ONLY : xclib_dft_is
   USE upf_utils,          ONLY : imatches
   !

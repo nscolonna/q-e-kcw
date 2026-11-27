@@ -86,7 +86,7 @@ SUBROUTINE rotate_ks ()
     et_pwscf_chk = 0.D0
     xk_chk = 0.D0
   ENDIF
-
+  !
   k_loop: DO ik = 1, nks
      !
      current_k = ik

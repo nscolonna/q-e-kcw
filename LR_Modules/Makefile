@@ -26,6 +26,7 @@ ccg_psi.o \
 c_bands_ph.o \
 ch_psi_all.o \
 ch_psi_all_complex.o \
+constrained_dfpt.o \
 Coul_cut_2D_ph.o \
 check_q_points_sym.o \
 dnsq_scf.o \
@@ -104,4 +105,11 @@ clean :
 	- /bin/rm -f *.o *.a *.d *.i *~ *_tmp.f90 *.mod *.L
 
 
+ifneq ($(TOLERATE_MISSING_DEPEND),)
+-include make.depend
+else
+ifeq ($(wildcard make.depend),)
+$(error make.depend not found in $(CURDIR) -- run "make depend" first, or "make veryclean"/"make distclean" to clean without it)
+endif
 include make.depend
+endif

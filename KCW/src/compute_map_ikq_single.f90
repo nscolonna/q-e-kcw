@@ -80,64 +80,73 @@ SUBROUTINE compute_map_ikq_single (iq,also_minus)
 !  ENDIF
   
   !
+  ! NOTE: this used to be computed on ionode only and then broadcast over
+  ! intra_image_comm. With the hamiltonian calculation now pool-parallelized,
+  ! this routine is called once per LOCAL k-point inside a loop whose trip
+  ! count (nks) can differ from pool to pool (uneven k-point distribution),
+  ! so a collective over intra_image_comm here would deadlock: some pools
+  ! would keep calling mp_bcast while others have already left the loop.
+  ! x_q holds the FULL k/q mesh replicated on every process (see above), so
+  ! there is nothing to communicate: every process just computes its own
+  ! (identical) copy of the map locally.
   !
-    DO ik = 1, nkstot_eff
-      !
-      xkq(:) = x_q(:,ik)+x_q(:,iq)
-      IF (do_minus) THEN
-      xkq_m(:) = -x_q(:,ik)+x_q(:,iq)
-      END IF
-      ! the k+q coordinate (cart)
-      !
+  DO ik = 1, nkstot_eff
+    !
+    xkq(:) = x_q(:,ik)+x_q(:,iq)
+    IF (do_minus) THEN
+    xkq_m(:) = -x_q(:,ik)+x_q(:,iq)
+    END IF
+    ! the k+q coordinate (cart)
+    !
 #ifdef DEBUG
-      xq_(:) = x_q(:,iq)
-      CALL cryst_to_cart(1, xq_, at, -1)
-      xk_(:) = x_q(:,ik)
-      CALL cryst_to_cart(1, xk_, at, -1)
-      WRITE(mpime+100,,'("iq, xq", i5, 3f8.4)') iq, xq_(:)
-      WRITE(mpime+100,,'("ik, xk", i5, 3f8.4)') ik, xk_(:)
+    xq_(:) = x_q(:,iq)
+    CALL cryst_to_cart(1, xq_, at, -1)
+    xk_(:) = x_q(:,ik)
+    CALL cryst_to_cart(1, xk_, at, -1)
+    WRITE(mpime+100,,'("iq, xq", i5, 3f8.4)') iq, xq_(:)
+    WRITE(mpime+100,,'("ik, xk", i5, 3f8.4)') ik, xk_(:)
 #endif
-      gvect(:) = 0.D0
-      gvect_m(:) = 0.D0
-      ! the index of the corresponding k point in the IBZ
-      !
-      !CALL find_index_1bz(xkq, gvect, ikq)
-      CALL find_index_1bz_iterate(xkq, gvect, ikq)
-      IF (do_minus) THEN
-      CALL find_index_1bz_iterate(xkq_m, gvect_m, ikq_m)
-      ! NsC >>
-      gvect_m = -gvect_m
-      ! NsC <<
-      END IF
-      !
-      ! ... Store the result in a global variable 
-      map_ikq(ik) = ikq
-      shift_1bz(:,ik) = gvect(:)
-      gvect_(:) = gvect(:)
-      CALL cryst_to_cart(1, gvect_, at, -1)
-      IF (do_minus) THEN
-      map_ikq_minus(ik) = ikq_m
-      shift_1bz_minus(:,ik) = gvect_m(:)
-      gvect_m_(:) = gvect_m(:)
-      CALL cryst_to_cart(1, gvect_m_, at, -1)
-      END IF
+    gvect(:) = 0.D0
+    gvect_m(:) = 0.D0
+    ! the index of the corresponding k point in the IBZ
+    !
+    !CALL find_index_1bz(xkq, gvect, ikq)
+    CALL find_index_1bz_iterate(xkq, gvect, ikq)
+    IF (do_minus) THEN
+    CALL find_index_1bz_iterate(xkq_m, gvect_m, ikq_m)
+    ! NsC >>
+    gvect_m = -gvect_m
+    ! NsC <<
+    END IF
+    !
+    ! ... Store the result in a global variable
+    map_ikq(ik) = ikq
+    shift_1bz(:,ik) = gvect(:)
+    gvect_(:) = gvect(:)
+    CALL cryst_to_cart(1, gvect_, at, -1)
+    IF (do_minus) THEN
+    map_ikq_minus(ik) = ikq_m
+    shift_1bz_minus(:,ik) = gvect_m(:)
+    gvect_m_(:) = gvect_m(:)
+    CALL cryst_to_cart(1, gvect_m_, at, -1)
+    END IF
 #ifdef DEBUG
-      xkq_(:) = xkq(:)
-      CALL cryst_to_cart(1, xkq_, at, -1)
-      WRITE(mpime+100,'("The map (iq,ik) --> ikq", 2i, 8x, i)') iq,ik, ikq
-      WRITE(mpime+100,,'("xkq, shift" , 5x, 3f8.4, 5x, 3f8.4)') xkq_(:), gvect_(:)
-      WRITE(mpime+100,,'("ikq, xkq_1BZ", i5, 3f8.4,/)') ikq, xq_(:) + xk_(:) -gvect_(:)
+    xkq_(:) = xkq(:)
+    CALL cryst_to_cart(1, xkq_, at, -1)
+    WRITE(mpime+100,'("The map (iq,ik) --> ikq", 2i, 8x, i)') iq,ik, ikq
+    WRITE(mpime+100,,'("xkq, shift" , 5x, 3f8.4, 5x, 3f8.4)') xkq_(:), gvect_(:)
+    WRITE(mpime+100,,'("ikq, xkq_1BZ", i5, 3f8.4,/)') ikq, xq_(:) + xk_(:) -gvect_(:)
 #endif
-      !
-      IF (kcw_iverbosity .gt. 1 .AND. ionode) THEN
-        WRITE(stdout,'(8X, "The map (iq,ik) --> ip + G", 5x, &
-                            &  " ( ", 2(i4,1x), " ) " , 5x, i4 , 7x, "+", 3f8.4, " [Cryst]" )') iq, ik, ikq, gvect_
-        IF (do_minus) THEN
-          WRITE(stdout,'(8X, "The map [-q] (iq,ik) --> ip + G", 5x, &
-          &  " ( ", 2(i4,1x), " ) " , 5x, i4 , 7x, "+", 3f8.4, " [Cryst]" )') iq, ik, ikq_m, gvect_m_
-        END IF
+    !
+    IF (kcw_iverbosity .gt. 1 .AND. ionode) THEN
+      WRITE(stdout,'(8X, "The map (iq,ik) --> ip + G", 5x, &
+                          &  " ( ", 2(i4,1x), " ) " , 5x, i4 , 7x, "+", 3f8.4, " [Cryst]" )') iq, ik, ikq, gvect_
+      IF (do_minus) THEN
+        WRITE(stdout,'(8X, "The map [-q] (iq,ik) --> ip + G", 5x, &
+        &  " ( ", 2(i4,1x), " ) " , 5x, i4 , 7x, "+", 3f8.4, " [Cryst]" )') iq, ik, ikq_m, gvect_m_
       END IF
-    ENDDO
+    END IF
+  ENDDO
   !
   IF (kcw_iverbosity .gt. 1) WRITE(stdout, *) ""
   WRITE( stdout, '(8X,"INFO: Map k+q -> p in 1BZ DONE  ",/)') 
