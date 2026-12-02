@@ -647,7 +647,7 @@ SUBROUTINE jdos_calc ( smeartype, intersmear, nbndmin, nbndmax, shift, nspin, l_
   USE kinds,                ONLY : DP
   USE constants,            ONLY : PI, RYTOEV
   USE wvfct,                ONLY : nbnd, et
-  USE klist,                ONLY : nks
+  USE klist,                ONLY : nks, wk
   USE io_global,            ONLY : ionode, stdout
   USE grid_module,          ONLY : alpha, focc, nw, wgrid
   USE eps_writer,           ONLY : eps_writetofile
@@ -736,7 +736,7 @@ IF (nspin == 1) THEN
                  !
                  IF( etrans < 1.0d-10 ) CYCLE
 
-                 count = count + (focc(iband1,ik)-focc(iband2,ik))
+                 count = count + wk(ik) * (focc(iband1,ik)-focc(iband2,ik))
                  !
                  ! loop over frequencies
                  !
@@ -744,7 +744,7 @@ IF (nspin == 1) THEN
                      !
                      w = wgrid(iw)
                      !
-                     jdos(iw) = jdos(iw) + intersmear * (focc(iband1,ik)-focc(iband2,ik)) &
+                     jdos(iw) = jdos(iw) + wk(ik) * intersmear * (focc(iband1,ik)-focc(iband2,ik)) &
                                   / ( PI * ( (etrans -w )**2 + (intersmear)**2 ) )*proj1(iband1,ik,1)*proj2(iband2,ik,1)
 
                  ENDDO
@@ -780,13 +780,13 @@ IF (nspin == 1) THEN
                  ! loop over frequencies
                  !
 
-                 count=count+ (focc(iband1,ik)-focc(iband2,ik))
+                 count=count+ wk(ik) * (focc(iband1,ik)-focc(iband2,ik))
 
                  DO iw = 1, nw
                      !
                      w = wgrid(iw)
                      !
-                     jdos(iw) = jdos(iw) + (focc(iband1,ik)-focc(iband2,ik)) * &
+                     jdos(iw) = jdos(iw) + wk(ik) * (focc(iband1,ik)-focc(iband2,ik)) * &
                                 exp(-(etrans-w)**2/intersmear**2) &
                                   / (intersmear * sqrt(PI))*proj1(iband1,ik,1)*proj2(iband2,ik,1)
 
@@ -880,13 +880,13 @@ ELSEIF(nspin==2) THEN
 
                  ! loop over frequencies
                  !
-                 srcount(is)=srcount(is)+ (focc(iband1,ik)-focc(iband2,ik))
+                 srcount(is)=srcount(is)+ wk(ik) * (focc(iband1,ik)-focc(iband2,ik))
 
                  DO iw = 1, nw
                      !
                      w = wgrid(iw)
                      !
-                     srjdos(is,iw) = srjdos(is,iw) + intersmear * (focc(iband1,ik)-focc(iband2,ik)) &
+                     srjdos(is,iw) = srjdos(is,iw) + wk(ik) * intersmear * (focc(iband1,ik)-focc(iband2,ik)) &
                                   / ( PI * ( (etrans -w )**2 + (intersmear)**2 ) ) &
                                   *proj1(iband1, ik_nospin,is+1)*proj2(iband2, ik_nospin,is+1)
 
@@ -906,6 +906,7 @@ ELSEIF(nspin==2) THEN
     ! if nspin=2 the number of nks must be even (even if the calculation
     ! is performed at gamma point only), so nks must be always a multiple of 2
     DO ik = 1 + is * int(nks/2), int(nks/2) +  is * int(nks/2)
+       ik_nospin = ik - is * int(nks/2)
        !
        ! Calculation of joint density of states
        ! 'intersmear' is the brodening parameter
@@ -925,13 +926,13 @@ ELSEIF(nspin==2) THEN
                  ! loop over frequencies
                  !
 
-                 srcount(is)=srcount(is)+ (focc(iband1,ik)-focc(iband2,ik))
+                 srcount(is)=srcount(is)+ wk(ik) * (focc(iband1,ik)-focc(iband2,ik))
 
                  DO iw = 1, nw
                      !
                      w = wgrid(iw)
                      !
-                     srjdos(is,iw) = srjdos(is,iw) + (focc(iband1,ik)-focc(iband2,ik)) * &
+                     srjdos(is,iw) = srjdos(is,iw) + wk(ik) * (focc(iband1,ik)-focc(iband2,ik)) * &
                                 exp(-(etrans-w)**2/intersmear**2) &
                                   / (intersmear * sqrt(PI))*proj1(iband1, ik_nospin,is+1)*proj2(iband2, ik_nospin,is+1)
 
