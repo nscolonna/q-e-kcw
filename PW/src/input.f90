@@ -158,6 +158,8 @@ SUBROUTINE pseudo_iosys()
   USE io_files,         ONLY : psfile, pseudo_dir
   USE ions_base,        ONLY : nsp
   USE read_pseudo_mod,  ONLY : readpp
+  USE ctb09,            ONLY : ae_correction
+  USE funct,            ONLY : dft_is_ctb09
   !
   IMPLICIT NONE
   REAL(dp) :: ecutwfc_pp, ecutrho_pp
@@ -174,6 +176,13 @@ SUBROUTINE pseudo_iosys()
   ! ... returns values read from PP files into ecutwfc_pp, ecutrho_pp
   !
   CALL readpp ( input_dft, .FALSE., ecutwfc_pp, ecutrho_pp )
+  !
+  ! ... CTB09 averages |grad rho|/rho, a quantity dominated by the core
+  ! ... region that a pseudo density does not have. The all-electron
+  ! ... correction to that average is a property of each pseudopotential
+  ! ... alone, so it is computed once, here, from the file just read
+  !
+  IF ( dft_is_ctb09() ) CALL ae_correction ( )
   !
   CALL set_cutoff ( ecutwfc, ecutrho, ecutwfc_pp, ecutrho_pp, &
        nr1,nr2,nr3, nr1s,nr2s,nr3s )
@@ -300,6 +309,9 @@ SUBROUTINE control_iosys()
                             tolp_             => tolp, &
                             upscale_          => upscale, &
                             mixing_beta_      => mixing_beta, &
+                            simple_magn_mix_  => simple_magn_mix, &
+                            maxlinmix_        => maxlinmix, &
+                            simplemix_        => simplemix, &
                             nstep_            => nstep, &
                             iprint_           => iprint, &
                             noinv_            => noinv, &
@@ -393,6 +405,7 @@ SUBROUTINE control_iosys()
   !
   USE input_parameters, ONLY : exx_maxstep, electron_maxstep, mixing_mode, mixing_beta, &
                                mixing_ndim, mixing_fixed_ns, conv_thr,     &
+                               simple_magn_mix, maxlinmix, simplemix,      &
                                tqr, tq_smoothing, tbeta_smoothing,         &
                                diago_thr_init,                             &
                                diago_cg_maxiter,                           &
@@ -450,6 +463,8 @@ SUBROUTINE control_iosys()
   INTEGER  :: ia, nt, i, j
   LOGICAL  :: domag, sm_wasnt_set
   REAL(DP) :: theta, phi, V
+  !
+  INTEGER :: igcx
   !
   ! MAIN CONTROL VARIABLES, MD AND RELAX
   !
@@ -1203,6 +1218,9 @@ SUBROUTINE control_iosys()
   starting_scf_threshold = tr2
   nmix                   = mixing_ndim
   mixing_beta_           = mixing_beta
+  simple_magn_mix_       = simple_magn_mix
+  maxlinmix_             = maxlinmix
+  simplemix_             = simplemix
   niter_with_fixed_ns    = mixing_fixed_ns
   scf_must_converge_     = scf_must_converge
   !
@@ -1212,6 +1230,8 @@ SUBROUTINE control_iosys()
   !
   ! ELECTRIC FIELDS AND BERRY PHASE
   !
+  IF ( lberry .AND. ( gdir < 1 .OR. gdir > 3 ) ) CALL errore( 'iosys', &
+       'invalid gdir for Berry phase (valid values: 1, 2, 3)', 1 )
   IF ( lberry .OR. lelfield .OR. lorbm ) THEN
      IF ( lgauss .OR. ltetra ) CALL errore( 'iosys', &
           'Berry Phase/electric fields only for insulators!', 1 )
@@ -2060,13 +2080,16 @@ SUBROUTINE dftu_iosys ( ntyp )
   lda_plus_u_      = lda_plus_u
   lda_plus_u_kind_ = lda_plus_u_kind
   !
+  IF ( lda_plus_u_kind_ == 2 ) THEN
+     ALLOCATE ( Hubbard_V_, MOLD=hubbard_V )
+     Hubbard_V_(:,:,:)           = hubbard_V(:,:,:) / rytoev
+  END IF
   !
   Hubbard_U_(1:ntyp)          = hubbard_u(1:ntyp) / rytoev
   Hubbard_Um_(:,:,:)     = hubbard_um(:,:,:) / rytoev
   Hubbard_Um_nc_(:,:)    = hubbard_um_nc(:,:) / rytoev
   Hubbard_J_(1:3,1:ntyp)      = hubbard_j(1:3,1:ntyp) / rytoev
   Hubbard_J0_(1:ntyp)         = hubbard_j0(1:ntyp) / rytoev
-  Hubbard_V_(:,:,:)           = hubbard_V(:,:,:) / rytoev
   Hubbard_U2_(:)              = hubbard_U2(:) / rytoev
   Hubbard_n_(1:ntyp)          = hubbard_n(1:ntyp)
   Hubbard_l_(1:ntyp)          = hubbard_l(1:ntyp)
@@ -2128,20 +2151,23 @@ SUBROUTINE exx_iosys ( ecutwfc, ecutrho )
                               exxdiv_treatment, yukawa, ecutvcut,          &
                               gau_parameter, localization_thr, scdm, ace,  &
                               scdmden, scdmgrd, nscdm, n_proj,             & 
-                              exx_fraction, exx_type, screening_parameter, ecutfock 
+                              exx_fraction, exx_lr_fraction, exx_type,     &
+                              exx_batch_size, screening_parameter, ecutfock
   USE io_global,     ONLY : stdout
   USE klist,         ONLY : tot_charge
   USE ions_base,     ONLY : nat, ityp, zv
   USE xc_lib,        ONLY:  xclib_dft_is
-  USE xc_lib,        ONLY : xclib_set_exx_fraction, set_screening_parameter
+  USE xc_lib,        ONLY : xclib_set_exx_fraction, xclib_set_exx_lr_fraction, &
+                            set_screening_parameter
   USE exx_base,      ONLY : x_gamma_extrapolation_ => x_gamma_extrapolation, &
-                            nq1, nq2, nq3, exx_bgrp_type, EXX_BGRP_BANDS, EXX_BGRP_PAIRS, &
+                            nq1, nq2, nq3, exx_bgrp_type, EXX_BGRP_BANDS, EXX_BGRP_PAIRS, batchsize, &
                             exxdiv_treatment_ => exxdiv_treatment, &
                             yukawa_           => yukawa, &
                             ecutvcut_         => ecutvcut
   USE exx,          ONLY :  ecutfock_         => ecutfock, &
                             use_ace, nbndproj, local_thr 
   USE loc_scdm,      ONLY : use_scdm, scdm_den, scdm_grd, n_scdm
+  USE control_flags, ONLY : gamma_only
   !
   IMPLICIT NONE
   REAL(dp), INTENT(IN):: ecutwfc, ecutrho
@@ -2186,22 +2212,29 @@ SUBROUTINE exx_iosys ( ecutwfc, ecutrho )
   !
   IF (exx_fraction >= 0.0_DP) CALL xclib_set_exx_fraction (exx_fraction)
   !
+  IF (exx_lr_fraction > -1.0E5_DP) CALL xclib_set_exx_lr_fraction (exx_lr_fraction)
+  !
   IF (screening_parameter >= 0.0_DP) &
         & CALL set_screening_parameter(screening_parameter)
   !
   IF (xclib_dft_is('hybrid')) WRITE(stdout, &
      '(/,5x,"Exact exchange band parallelism type set to ",A/)' ) trim(adjustl(exx_type))
   !
+  IF ( exx_batch_size > 0 ) batchsize = exx_batch_size
+  !
   select case(trim(adjustl(exx_type)))
   case("bands")
     exx_bgrp_type = EXX_BGRP_BANDS
 #if defined(__CUDA)
-    Call errore('input', 'exx_type = bands on GPU not present in this version (use exx_type = band_pairs)',1)
+    write(stdout, '(/,5x,"Using batched version of vexx, batching size: ",I4/)' ) batchsize 
+#else
+    write(stdout, '(/,5x,"Using sequential (non-batched) version of vexx"/)' ) 
+    if ( batchsize > 0 ) write(stdout, '(/,5x,"WARNING: user given exx_batch_size is ignored for CPU execution"/)' ) 
 #endif
   case("band_pairs")
     exx_bgrp_type = EXX_BGRP_PAIRS
   case default
-    CALL errore('input','Invalid value of exx_type (values: bands or band_pairs)',1)
+    CALL errore('input','Invalid value of exx_type (values: bands, band_pairs)',2)
   end select
   !
 END SUBROUTINE exx_iosys

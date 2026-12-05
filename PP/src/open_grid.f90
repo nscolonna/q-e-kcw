@@ -16,7 +16,6 @@ PROGRAM open_grid
   USE environment,        ONLY : environment_start, environment_end
   USE ions_base,          ONLY : nat, tau, ityp
   USE symm_base,          ONLY : nrot, nsym, s, t_rev, fft_fact, find_sym
-  USE parameters,         ONLY : npk
   USE exx_base,           ONLY : nq1,nq2,nq3, xkq_collect, &
                                  nkqs, exx_mp_init, index_xk, exx_grid_init 
   USE exx,                ONLY : exxbuff, exxinit, use_ace, ecutfock
@@ -117,7 +116,7 @@ PROGRAM open_grid
   CALL dft_force_hybrid(exx_status_back)
 
   magnetic_sym = noncolin .AND. domag 
-  ALLOCATE(m_loc(3,nat))
+  IF (.NOT. ALLOCATED(m_loc)) ALLOCATE(m_loc(3,nat))
   IF (noncolin.and.domag) THEN
      DO na = 1, nat
         m_loc(1,na) = starting_magnetization(ityp(na)) * &

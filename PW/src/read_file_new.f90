@@ -76,7 +76,7 @@ SUBROUTINE read_file_ph( needwf_ph )
   USE io_files,         ONLY : nwordwfc, iunwfc, wfc_dir, tmp_dir, restart_dir
   USE wvfct,            ONLY : nbnd, npwx, et, wg
   USE noncollin_module, ONLY : npol
-  USE klist,            ONLY : nkstot, nks, xk, wk
+  USE klist,            ONLY : npk, nkstot, nks, xk, wk
   USE lsda_mod,         ONLY : isk
   USE wavefunctions,    ONLY : evc
   USE pw_restart_new,   ONLY : read_collected_wfc
@@ -110,7 +110,9 @@ SUBROUTINE read_file_ph( needwf_ph )
   ! ... distribute across pools k-points and related variables.
   ! ... nks is defined by the following routine as the number 
   ! ... of k-points in the current pool
+  ! ... npk is the actual size of k-point arrays, for checking purposes
   !
+  npk = SIZE(wk)
   CALL divide_et_impera( nkstot, xk, wk, isk, nks )
   CALL poolscatter( nbnd, nkstot, et, nks, et )
   !$acc update device(et)
@@ -166,7 +168,7 @@ SUBROUTINE read_file_new ( needwf )
   USE io_global,      ONLY : stdout
   USE io_files,       ONLY : nwordwfc, iunwfc, wfc_dir, tmp_dir, restart_dir
   USE gvecw,          ONLY : gcutw
-  USE klist,          ONLY : nkstot, nks, xk, wk
+  USE klist,          ONLY : nkstot, nks, xk, wk, npk
   USE lsda_mod,       ONLY : isk
   USE wvfct,          ONLY : nbnd, et, wg
   USE pw_restart_new, ONLY : read_xml_file
@@ -188,6 +190,10 @@ SUBROUTINE read_file_new ( needwf )
   ! ... charge density / potential / ... , but not KS orbitals
   !
   CALL post_xml_init ( )
+  !
+  ! ... npk is the actual size of k-point arrays, for checking purposes
+  !
+  npk = SIZE(wk)
   !
   IF ( needwf ) THEN
      IF ( .NOT. wfc_is_collected ) WRITE( stdout, '(5x,A)') &
@@ -231,7 +237,7 @@ SUBROUTINE post_xml_init (  )
   USE paw_init,             ONLY : paw_init_onecenter, allocate_paw_internals
   USE paw_onecenter,        ONLY : paw_potential
   USE dfunct,               ONLY : newd
-  USE funct,                ONLY : get_dft_name
+  USE funct,                ONLY : get_dft_name, dft_is_ctb09
   USE ldaU,                 ONLY : lda_plus_u, eth, init_hubbard, Hubbard_projectors, &
                                    lda_plus_u_kind
   USE esm,                  ONLY : do_comp_esm, esm_init
@@ -267,6 +273,7 @@ SUBROUTINE post_xml_init (  )
   USE atwfc_mod,            ONLY : init_tab_atwfc
   USE beta_mod,             ONLY : init_tab_beta
   USE klist,                ONLY : qnorm
+  USE ctb09,                ONLY : ae_correction
   !
   USE tsvdw_module,         ONLY : tsvdw_initialize
   USE xc_lib,               ONLY : xclib_dft_is
@@ -276,9 +283,12 @@ SUBROUTINE post_xml_init (  )
   CHARACTER(LEN=37) :: dft_name
   INTEGER :: ierr
   !
+  LOGICAL, PARAMETER :: lapl_provided = .TRUE.
+  !! PW computes the laplacian of the density when the functional needs it
+  !
   ! ... initialize Libxc if needed
   !
-  IF (xclib_dft_is_libxc('ANY')) CALL xclib_init_libxc( nspin, domag )
+  IF (xclib_dft_is_libxc('ANY')) CALL xclib_init_libxc( nspin, domag, lapl_provided )
   !
   ! ... set G cutoffs and cell factor (FIXME: from setup.f90?)
   !
@@ -297,6 +307,11 @@ SUBROUTINE post_xml_init (  )
   !
   dft_name = get_dft_name ()
   CALL readpp ( dft_name )
+  !
+  ! ... the CTB09 all-electron correction, as in pseudo_iosys: a restarted
+  ! ... run never goes through that path, and must not lose it
+  !
+  IF ( dft_is_ctb09() ) CALL ae_correction ( )
   !
   ! ... misc PP initialization (from setup.f90)
   !
@@ -361,11 +376,11 @@ SUBROUTINE post_xml_init (  )
   ! qmax is the maximum |q+G|, for all G needed by the wavefunctions
   !
   qmax = (qnorm + sqrt(ecutwfc))*cell_factor
-  CALL init_tab_beta ( qmax, omega, intra_bgrp_comm, ierr )
+  CALL init_tab_beta ( qmax, intra_bgrp_comm, ierr )
   !
   IF ( lda_plus_u .AND. ( Hubbard_projectors == 'pseudo' ) ) CALL init_q_aeps()
   !
-  CALL init_tab_atwfc( qmax, omega, intra_bgrp_comm, ierr )
+  CALL init_tab_atwfc( qmax, intra_bgrp_comm, ierr )
   !
   CALL struc_fact( nat, tau, nsp, ityp, ngm, g, bg, dfftp%nr1, dfftp%nr2,&
                    dfftp%nr3, strf, eigts1, eigts2, eigts3 )
@@ -398,6 +413,11 @@ SUBROUTINE post_xml_init (  )
      !CALL infomsg('read_file_new','*** vdW-TS term will be missing in potential ***')
      !ts_vdw = .false.
   END IF
+  !
+  ! ... noncollinear GGA: the quantization axis used by v_of_rho, here and in
+  ! ... any later potential (e.g. the band structure run of ph.x), as in setup
+  !
+  IF ( noncolin ) CALL set_m_loc_and_ux_nc( )
   !
   CALL v_of_rho( rho, rho_core, rhog_core, tau_core, &
        ehart, etxc, vtxc, eth, etotefield, charge, v )

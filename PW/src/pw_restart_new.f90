@@ -128,7 +128,8 @@ MODULE pw_restart_new
       USE mp,                   ONLY : mp_sum
       USE mp_bands,             ONLY : intra_bgrp_comm
       USE xc_lib,               ONLY : xclib_dft_is, get_gau_parameter, &
-                                       get_screening_parameter, xclib_get_exx_fraction, exx_is_active
+                                       get_screening_parameter, xclib_get_exx_fraction, &
+                                       xclib_get_exx_lr_fraction,exx_is_active, xclib_get_id
       USE exx_base,             ONLY : x_gamma_extrapolation, nq1, nq2, nq3, &
                                        exxdiv_treatment, yukawa, ecutvcut
       USE exx,                  ONLY : ecutfock, local_thr, nbndproj, use_ace 
@@ -219,12 +220,12 @@ MODULE pw_restart_new
            efield_corr_tg, potstat_corr_tg, gatefield_corr_tg, &
            dispersion_energy_tg, &
            london_rcut_tg, london_s6_tg, ts_vdw_econv_thr_tg, &
-           xdm_a1_tg, xdm_a2_tg, ecutvcut_tg, scr_par_tg, loc_thr_tg  
+           xdm_a1_tg, xdm_a2_tg, ecutvcut_tg, scr_par_tg, loc_thr_tg, exx_lr_tg
       REAL(DP), POINTER :: homo_pt, lumo_pt, ef_pt, degauss_pt, demet_pt, &
            efield_corr_pt, potstat_corr_pt, gatefield_corr_pt, &
            vdw_term_pt, &
            london_rcut_pt, london_s6_pt, ts_vdw_econv_thr_pt, &
-           xdm_a1_pt, xdm_a2_pt, ecutvcut_pt, scr_par_pt, loc_thr_pt
+           xdm_a1_pt, xdm_a2_pt, ecutvcut_pt, scr_par_pt, loc_thr_pt, exx_lr_pt
       INTEGER, TARGET  :: dftd3_version_tg
       INTEGER,POINTER  :: dftd3_version_pt
       LOGICAL, TARGET  :: dftd3_threebody_tg, ts_vdw_isolated_tg
@@ -239,8 +240,9 @@ MODULE pw_restart_new
       ! If not allocated, there is no such variable
       !
       REAL(DP), ALLOCATABLE :: london_c6_(:), bp_el_pol(:), bp_ion_pol(:), &
-           U_opt(:), Um_opt(:,:,:), J0_opt(:), alpha_opt(:), J_opt(:,:), beta_opt(:), &
-           U2_opt(:), alpha_back_opt(:), ef_updw(:), nsg_(:,:,:,:)
+           U_opt(:), Um_opt(:,:,:), J0_opt(:), alpha_opt(:), J_opt(:,:), &
+           beta_opt(:), U2_opt(:), alpha_back_opt(:), V_opt(:,:,:), &
+           ef_updw(:), nsg_opt(:,:,:,:)
       INTEGER,ALLOCATABLE :: n_opt(:), l_opt(:), l2_opt(:), l3_opt(:), n2_opt(:), n3_opt(:)
       LOGICAL, ALLOCATABLE :: backall_opt(:) 
       !
@@ -249,7 +251,7 @@ MODULE pw_restart_new
            efield_corr_pt, potstat_corr_pt, gatefield_corr_pt, &
            vdw_term_pt, &
            london_rcut_pt, london_s6_pt, ts_vdw_econv_thr_pt, &
-           xdm_a1_pt, xdm_a2_pt, ecutvcut_pt, scr_par_pt, loc_thr_pt )
+           xdm_a1_pt, xdm_a2_pt, ecutvcut_pt, scr_par_pt, loc_thr_pt, exx_lr_pt )
       NULLIFY (dftd3_version_pt)
       NULLIFY (dftd3_threebody_pt, ts_vdw_isolated_pt)
       NULLIFY (vdw_corr_pt, non_local_term_pt)
@@ -439,9 +441,15 @@ MODULE pw_restart_new
                loc_thr_tg = local_thr 
                loc_thr_pt => loc_thr_tg 
             END IF 
+            ! ... exx_lr_fraction is written only for the CAM kernel
+            IF ( xclib_get_id('GGA','EXCH') == 52 ) THEN
+               exx_lr_tg = xclib_get_exx_lr_fraction()
+               exx_lr_pt => exx_lr_tg
+            END IF
             CALL qexsd_init_hybrid(hybrid_obj_opt, DFT_IS_HYBRID = .TRUE., NQ1 = nq1 , NQ2 = nq2, NQ3 =nq3, & 
                                    ECUTFOCK = ecutfock/e2, &
-                                   EXX_FRACTION = xclib_get_exx_fraction(), SCREENING_PARAMETER = scr_par_pt, &
+                                   EXX_FRACTION = xclib_get_exx_fraction(), EXX_LR_FRACTION = exx_lr_pt, &
+                                   SCREENING_PARAMETER = scr_par_pt, &
                                    EXXDIV_TREATMENT = exxdiv_treatment, X_GAMMA_EXTRAPOLATION = x_gamma_extrapolation,&
                                    ECUTVCUT = ecutvcut_pt, LOCAL_THR = loc_thr_pt, &
                                    USE_ACE = use_ace, NBNDPROJ = nbndproj )
@@ -530,8 +538,10 @@ MODULE pw_restart_new
               Um_opt(1:4*Hubbard_lmax+2,1,1:nsp) = Hubbard_Um_nc(1:4*Hubbard_lmax+2,1:nsp) * Ry_to_Ha 
             END IF 
             IF (lda_plus_u_kind==2) THEN
-               ALLOCATE (nsg_(2*Hubbard_lmax+1,2*Hubbard_lmax+1,nspin,nat))
-               nsg_ = 0.0d0
+               ALLOCATE (V_opt, MOLD=Hubbard_V)
+               V_opt = Hubbard_V * Ry_to_Ha
+               ALLOCATE (nsg_opt(2*Hubbard_lmax+1,2*Hubbard_lmax+1,nspin,nat))
+               nsg_opt = 0.0d0
                DO na1 = 1, nat
                   nt1 = ityp(na1)
                   IF (is_hubbard(nt1)) THEN
@@ -541,7 +551,7 @@ MODULE pw_restart_new
                            DO is = 1, nspin
                               DO m1 = 1, 2*Hubbard_l(nt1)+1
                                  DO m2 = 1, 2*Hubbard_l(nt1)+1
-                                    nsg_(m1,m2,is,na1) = DBLE(rho%nsg(m1,m2,viz,na1,is)) 
+                                    nsg_opt(m1,m2,is,na1) = DBLE(rho%nsg(m1,m2,viz,na1,is)) 
                                  ENDDO
                               ENDDO
                            ENDDO   
@@ -558,12 +568,25 @@ MODULE pw_restart_new
                     HUBB_OCC = Hubbard_occ, HUBB_n2 = n2_opt, HUBB_L2 = l2_opt, HUBB_L3 = l3_opt, NONCOLIN = noncolin,& 
                     HUBB_N3 = n3_opt, LDA_PLUS_U_KIND = lda_plus_u_kind, U_PROJECTION_TYPE = Hubbard_projectors,      &
                     U =U_opt, Um = Um_opt, U2 = U2_opt, J0 = J0_opt, J = J_opt, n = n_opt, l = l_opt,                 &
-                    Hubbard_V = Hubbard_V *Ry_to_Ha, alpha = alpha_opt, beta = beta_opt, alpha_back = alpha_back_opt, & 
+                    Hubbard_V = V_opt, alpha = alpha_opt, beta = beta_opt, alpha_back = alpha_back_opt, & 
                     starting_ns = starting_ns_eigenvalue, Hub_ns = rho%ns, Hub_ns_nc = rho%ns_nc, order_um = order_um, & 
-                    Hub_nsg = nsg_)
+                    Hub_nsg = nsg_opt)
             !
-            IF (ALLOCATED(J_opt)) DEALLOCATE(J_opt)
-            IF (ALLOCATED(nsg_))  DEALLOCATE(nsg_)
+            IF (ALLOCATED(n_opt))  DEALLOCATE(n_opt)
+            IF (ALLOCATED(l_opt))  DEALLOCATE(l_opt)
+            IF (ALLOCATED(n2_opt)) DEALLOCATE(n2_opt)
+            IF (ALLOCATED(l2_opt)) DEALLOCATE(l2_opt)
+            IF (ALLOCATED(l3_opt)) DEALLOCATE(l3_opt)
+            IF (ALLOCATED(U_opt))  DEALLOCATE(U_opt)
+            IF (ALLOCATED(Um_opt)) DEALLOCATE(Um_opt)
+            IF (ALLOCATED(U2_opt)) DEALLOCATE(U2_opt)
+            IF (ALLOCATED(J0_opt)) DEALLOCATE(J0_opt)
+            IF (ALLOCATED(V_opt))  DEALLOCATE(V_opt)
+            IF (ALLOCATED(J_opt))  DEALLOCATE(J_opt)
+            IF (ALLOCATED(nsg_opt))   DEALLOCATE(nsg_opt)
+            IF (ALLOCATED(alpha_opt))   DEALLOCATE(alpha_opt)
+            IF (ALLOCATED(beta_opt) )   DEALLOCATE(beta_opt)
+            IF (ALLOCATED(alpha_back_opt))   DEALLOCATE(alpha_back_opt)
          ELSE 
            dftU_obj_opt%lwrite=.false. 
          END IF 
@@ -1227,10 +1250,13 @@ MODULE pw_restart_new
                                   Hubbard_U, Hubbard_U2, Hubbard_J, Hubbard_V, Hubbard_alpha, Hubbard_occ, &
                                   Hubbard_alpha_back, Hubbard_J0, Hubbard_beta, Hubbard_projectors, Hubbard_Um, & 
                                   Hubbard_Um_nc, apply_u, Hubbard_alpha_m, Hubbard_alpha_m_nc
+      USE parameters,      ONLY : sc_size
+
       USE funct,           ONLY : enforce_input_dft, get_dft_short
       USE xc_lib,          ONLY : start_exx, exx_is_active,xclib_dft_is,      &
                                   set_screening_parameter, set_gau_parameter, &
-                                  xclib_set_exx_fraction, stop_exx, start_exx  
+                                  xclib_set_exx_fraction, xclib_set_exx_lr_fraction, &
+                                  stop_exx, start_exx
       USE london_module,   ONLY : scal6, lon_rcut, in_C6
       USE tsvdw_module,    ONLY : vdw_isolated
       USE exx_base,        ONLY : x_gamma_extrapolation, nq1, nq2, nq3, &
@@ -1276,12 +1302,16 @@ MODULE pw_restart_new
       CHARACTER(LEN=256) ::dft_
       INTEGER           :: npwx_g, llmax, ntmax
       CHARACTER(LEN=320):: filename
-      REAL(dp) :: exx_fraction, screening_parameter
+      REAL(dp) :: exx_fraction, exx_lr_fraction, screening_parameter
       TYPE (output_type)        :: output_obj 
       TYPE (parallel_info_type) :: parinfo_obj
       TYPE (general_info_type ) :: geninfo_obj
       TYPE (input_type)         :: input_obj
       !
+      !
+      exx_fraction = -1.0_DP
+      exx_lr_fraction = -1.0E6_DP
+      screening_parameter = -1.0_DP
       !
       filename = xmlfile ( )
       !
@@ -1342,8 +1372,14 @@ MODULE pw_restart_new
       CALL recips ( at(1,1), at(1,2), at(1,3), bg(1,1), bg(1,2), bg(1,3) )
       !!
       !! DFT section
+      ! FIXME: Hubbard_V should be allocated in qexsd_copy_dft if needed,
+      !        but this is not possible because dimensions are not available
+      !        in xml file, so it is allocated and deallocated if unused
+      ALLOCATE ( Hubbard_V (nat, nat*(2*sc_size+1)**3, 4) )
+      Hubbard_V = 0.0_dp
+      !
       CALL qexsd_copy_dft ( output_obj%dft, nsp, atm, &
-           dft_name, nq1, nq2, nq3, ecutfock, exx_fraction, screening_parameter, &
+           dft_name, nq1, nq2, nq3, ecutfock, exx_fraction, exx_lr_fraction, screening_parameter, &
            exxdiv_treatment, x_gamma_extrapolation, ecutvcut, local_thr, use_ace, nbndproj, &
            lda_plus_u, apply_u,lda_plus_u_kind, Hubbard_projectors, Hubbard_n, Hubbard_l, Hubbard_lmax, Hubbard_occ,&
            Hubbard_n2, Hubbard_l2, Hubbard_n3, Hubbard_l3, backall, Hubbard_lmax_back, Hubbard_alpha_back, &
@@ -1365,8 +1401,12 @@ MODULE pw_restart_new
         Hubbard_Um = 0.0_DP 
         Hubbard_alpha_m = 0.0_DP 
       END IF
+      IF( lda_plus_u_kind == 2 ) THEN
+         Hubbard_V       = Hubbard_V          * e2
+      ELSE
+         DEALLOCATE ( Hubbard_V )
+      END IF
       Hubbard_U2         = Hubbard_U2         * e2 
-      Hubbard_V          = Hubbard_V          * e2 
       Hubbard_J0         = Hubbard_J0         * e2 
       Hubbard_J          = Hubbard_J          * e2  
       !! More DFT initializations
@@ -1381,8 +1421,9 @@ MODULE pw_restart_new
       IF ( xclib_dft_is('hybrid') ) THEN
          ecutvcut = ecutvcut*e2
          ecutfock = ecutfock*e2
-         CALL xclib_set_exx_fraction( exx_fraction ) 
-         CALL set_screening_parameter( screening_parameter )
+         IF (exx_fraction >= 0.0_DP) CALL xclib_set_exx_fraction( exx_fraction )
+         IF (exx_lr_fraction > -1.0E5_DP) CALL xclib_set_exx_lr_fraction( exx_lr_fraction )
+         IF (screening_parameter >= 0.0_DP) CALL set_screening_parameter( screening_parameter )
          CALL start_exx ()
       END IF
       !! Band structure section
@@ -1519,7 +1560,7 @@ MODULE pw_restart_new
       USE lsda_mod,             ONLY : nspin, isk
       USE klist,                ONLY : nkstot, nks, ngk, igk_k
       USE wvfct,                ONLY : npwx, nbnd
-      USE gvect,                ONLY : ig_l2g
+      USE gvect,                ONLY : ig_l2g, mill
       USE mp_bands,             ONLY : root_bgrp, intra_bgrp_comm
       USE mp_pools,             ONLY : me_pool, root_pool, intra_pool_comm
       USE mp,                   ONLY : mp_sum, mp_max
@@ -1629,9 +1670,13 @@ MODULE pw_restart_new
          !
       ENDIF
       !
-      ! ... Miller indices are read from file (but not used)
+      ! ... mill_k(:,i) contains Miller indices for (k+G)_i
+      ! ... they are used to reorder and distribute wavefunctions
       !
-      ALLOCATE( mill_k ( 3,npwx ) )
+      ALLOCATE( mill_k ( 3,ngk(ik) ) )
+      DO ig = 1, ngk (ik)
+         mill_k(:,ig) = mill(:,igk_k(ig,ik))
+      END DO
       !
       arr = (0.0_DP, 0.0_DP)
       !

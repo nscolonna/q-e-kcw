@@ -112,17 +112,22 @@ CONTAINS
        IF ( PRESENT (psfile) ) THEN
           psfile(isp) = TRIM ( atomic_species%species(isp)%pseudo_file%pseudoPath ) 
        END IF
+       ! the xml stores each of these only if some species has a nonzero value:
+       ! initialize to 0 for species which does not have records in xml
        IF ( PRESENT (starting_magnetization) ) THEN
+          starting_magnetization(isp) = 0.0_dp
           IF ( atomic_species%species(isp)%starting_magnetization_ispresent) THEN
              starting_magnetization(isp) = atomic_species%species(isp)%starting_magnetization
           END IF
        END IF
        IF ( PRESENT (angle1) ) THEN
+          angle1(isp) = 0.0_dp
           IF ( atomic_species%species(isp)%spin_teta_ispresent ) THEN 
              angle1(isp) =  atomic_species%species(isp)%spin_teta 
           END IF
        END IF
        IF ( PRESENT (angle2) ) THEN
+          angle2(isp) = 0.0_dp
           IF ( atomic_species%species(isp)%spin_phi_ispresent ) THEN
              angle2(isp) = atomic_species%species(isp)%spin_phi
           END IF
@@ -159,7 +164,7 @@ CONTAINS
     INTEGER, INTENT(inout),  ALLOCATABLE :: ityp(:)
     REAL(dp), INTENT(inout), ALLOCATABLE :: tau(:,:)
     !
-    CHARACTER(LEN=3), ALLOCATABLE :: symbols(:)
+    CHARACTER(LEN=6), ALLOCATABLE :: symbols(:)
     INTEGER :: iat, idx, isp
     !
     nat = atomic_structure%nat 
@@ -336,7 +341,7 @@ CONTAINS
   !
   !-----------------------------------------------------------------------
   SUBROUTINE qexsd_copy_dft ( dft_obj, nsp, atm, &
-       dft_name, nq1, nq2, nq3, ecutfock, exx_fraction, screening_parameter, &
+       dft_name, nq1, nq2, nq3, ecutfock, exx_fraction, exx_lr_fraction, screening_parameter, &
        exxdiv_treatment, x_gamma_extrapolation, ecutvcut, local_thr, use_ace, nbndproj, &
        lda_plus_U, apply_u, lda_plus_U_kind, U_projection, Hubbard_n, Hubbard_l, Hubbard_lmax, Hubbard_occ, &
        Hubbard_n2, Hubbard_l2, Hubbard_n3, Hubbard_l3, backall, Hubbard_lmax_back, Hubbard_alpha_back, &
@@ -356,7 +361,7 @@ CONTAINS
     ! Variables that may or may not be present should be intent(inout)
     ! so that they do not forget their default value (if any)
     CHARACTER(LEN=*), INTENT(inout) :: exxdiv_treatment
-    REAL(dp), INTENT(inout) :: ecutfock, exx_fraction, screening_parameter, &
+    REAL(dp), INTENT(inout) :: ecutfock, exx_fraction, exx_lr_fraction, screening_parameter, &
          ecutvcut, local_thr
     INTEGER, INTENT(inout) :: nq1, nq2, nq3
     LOGICAL, INTENT(inout) :: x_gamma_extrapolation
@@ -390,8 +395,12 @@ CONTAINS
        nq2 = dft_obj%hybrid%qpoint_grid%nqx2
        nq3 = dft_obj%hybrid%qpoint_grid%nqx3
        ecutfock = dft_obj%hybrid%ecutfock
-       exx_fraction = dft_obj%hybrid%exx_fraction
-       screening_parameter = dft_obj%hybrid%screening_parameter
+       IF (dft_obj%hybrid%exx_fraction_ispresent) &
+          exx_fraction = dft_obj%hybrid%exx_fraction
+       IF (dft_obj%hybrid%exx_lr_fraction_ispresent) &
+          exx_lr_fraction = dft_obj%hybrid%exx_lr_fraction
+       IF (dft_obj%hybrid%screening_parameter_ispresent) &
+          screening_parameter = dft_obj%hybrid%screening_parameter
        exxdiv_treatment = dft_obj%hybrid%exxdiv_treatment
        x_gamma_extrapolation = dft_obj%hybrid%x_gamma_extrapolation
        ecutvcut = dft_obj%hybrid%ecutvcut
@@ -664,23 +673,29 @@ CONTAINS
          ef, ef_up, ef_dw, et )
       !------------------------------------------------------------------------
       !
-      ! IMPORTANT NOTICE: IN LSDA CASE CONVERTS TO "PWSCF" LOGIC for k-points
+      ! IMPORTANT: In LSDA case, converts to PWSCF logic for k-points
+      ! ALSO NOTE: if not allocated on input, the following variables
+      !            are allocated here:; wg, et, isk, wk, xk
+      !            if allocated on input, "et" must be an ACC variable
       !
       USE qes_types_module, ONLY : band_structure_type
       !
       IMPLICIT NONE
       TYPE ( band_structure_type)         :: band_struct_obj
       LOGICAL, INTENT(out) :: lsda
-      INTEGER, INTENT(out) :: nkstot, nbnd, nbnd_up, nbnd_dw, &
-              isk(:)
-      REAL(dp), INTENT(out):: nelec, ef, ef_up, ef_dw, xk(:,:), wk(:)
+      INTEGER, INTENT(out) :: nkstot, nbnd, nbnd_up, nbnd_dw
+      INTEGER, INTENT(inout), ALLOCATABLE :: isk(:)
+      REAL(dp), INTENT(out):: nelec, ef, ef_up, ef_dw
+      REAL(dp), INTENT(inout), ALLOCATABLE :: xk(:,:), wk(:)
       REAL(dp), INTENT(inout), ALLOCATABLE ::  wg(:,:), et(:,:)
       !
       LOGICAL :: two_fermi_energies
-      INTEGER :: ik
+      INTEGER :: nbnd_, ik
       ! 
       lsda = band_struct_obj%lsda
       nkstot = band_struct_obj%nks  
+      nbnd_up = 0
+      nbnd_dw = 0
       !
       IF ( lsda) THEN
          !
@@ -688,6 +703,9 @@ CONTAINS
             nbnd  = band_struct_obj%nbnd / 2
          ELSE IF ( band_struct_obj%nbnd_up_ispresent .AND. band_struct_obj%nbnd_dw_ispresent ) THEN 
             nbnd = (band_struct_obj%nbnd_up + band_struct_obj%nbnd_dw)/2 
+            ! I think that a better choice in this case should be
+            ! nbnd = MAX(band_struct_obj%nbnd_up,band_struct_obj%nbnd_dw)
+            ! instead of the trick below with auxiliary variable nbnd_
          ELSE 
             CALL errore ('qexsd_copy_band_structure: ','both nbnd and nbnd_up+nbnd_dw missing', 1)  
          END IF
@@ -711,7 +729,8 @@ CONTAINS
             nbnd_dw = band_struct_obj%ks_energies(ik)%eigenvalues%size/2
          END IF
          !
-         nkstot = nkstot * 2 
+         nkstot = nkstot * 2
+         IF ( .NOT.ALLOCATED(isk) ) ALLOCATE ( isk(nkstot) )
          isk(1:nkstot/2) = 1
          isk(nkstot/2+1:nkstot) = 2
       ELSE
@@ -722,15 +741,21 @@ CONTAINS
          END IF  
          nbnd_up = nbnd
          nbnd_dw = nbnd
+         IF ( .NOT.ALLOCATED(isk) ) ALLOCATE ( isk(nkstot) )
          isk(1:nkstot)   = 1 
       END IF
       !
       CALL qexsd_copy_efermi ( band_struct_obj, &
            nelec, ef, two_fermi_energies, ef_up, ef_dw )
-      !
-      IF ( .NOT. ALLOCATED(et) ) ALLOCATE( et(nbnd,nkstot) )
-      !$acc enter data create(et)
-      IF ( .NOT. ALLOCATED(wg) ) ALLOCATE( wg(nbnd,nkstot) )
+      ! Next line prevents out-of-bounds error in CP with LSDA
+      nbnd_ = MAX(nbnd,nbnd_up,nbnd_dw)
+      IF ( .NOT. ALLOCATED(et) ) THEN
+         ALLOCATE( et(nbnd_,nkstot) )
+         !$acc enter data create (et)
+      ENDIF
+      IF ( .NOT. ALLOCATED(wg) ) ALLOCATE( wg(nbnd_,nkstot) )
+      IF ( .NOT. ALLOCATED(xk) ) ALLOCATE( xk(3,nkstot) )
+      IF ( .NOT. ALLOCATED(wk) ) ALLOCATE( wk(nkstot) )
       !
       DO ik =1, band_struct_obj%ndim_ks_energies
          IF ( band_struct_obj%lsda) THEN

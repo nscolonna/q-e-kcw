@@ -11,7 +11,6 @@ MODULE klist
   !! This module contains the variables related to the k-points.
   !
   USE kinds,        ONLY : DP
-  USE parameters,   ONLY : npk
   !
   IMPLICIT NONE
   !
@@ -19,9 +18,9 @@ MODULE klist
   !
   CHARACTER (LEN=32) :: smearing
   !! smearing type
-  REAL(DP) :: xk(3,npk)
+  REAL(DP), ALLOCATABLE :: xk(:,:)
   !! coordinates of k points
-  REAL(DP) :: wk(npk)
+  REAL(DP), ALLOCATABLE :: wk(:)
   !! weight of k points
   REAL(DP) :: xqq(3)
   !! coordinates of q point (used in the ACFDT part)
@@ -51,6 +50,8 @@ MODULE klist
   attributes(PINNED) :: igk_k
 #endif
   !
+  INTEGER :: npk
+  !! maximum number of k points
   INTEGER :: nks
   !! number of k points in this pool
   INTEGER :: nkstot
@@ -84,8 +85,10 @@ CONTAINS
     REAL(DP), ALLOCATABLE :: gk(:)
     INTEGER :: ik
     !
-    IF (.NOT.ALLOCATED(igk_k)) ALLOCATE( igk_k(npwx,nks) )
-    !$acc enter data create(igk_k(1:npwx,1:nks))
+    IF (.NOT.ALLOCATED(igk_k)) THEN
+       ALLOCATE( igk_k(npwx,nks) )
+       !$acc enter data create(igk_k(1:npwx,1:nks))
+    ENDIF
     !
     IF (.NOT.ALLOCATED(ngk))   ALLOCATE( ngk(nks) )
     !
@@ -108,8 +111,10 @@ CONTAINS
     !
     IF (ALLOCATED(ngk))     DEALLOCATE( ngk )
     !
-    !$acc exit data delete(igk_k)
-    IF (ALLOCATED(igk_k))   DEALLOCATE( igk_k )
+    IF (ALLOCATED(igk_k)) THEN
+       !$acc exit data delete(igk_k)
+       DEALLOCATE( igk_k )
+    ENDIF
     !
   END SUBROUTINE deallocate_igk
   !
@@ -123,7 +128,7 @@ MODULE lsda_mod
   !! It contains the variables needed for the LSDA calculation.
   !
   USE kinds,      ONLY : DP
-  USE parameters, ONLY : ntypx, npk
+  USE parameters, ONLY : ntypx
   !
   IMPLICIT NONE
   !
@@ -140,8 +145,8 @@ MODULE lsda_mod
   INTEGER :: nspin
   !! number of spin polarization: 2 if lsda, 1 other
   INTEGER :: current_spin
-  !! spin of the current kpoint
-  INTEGER :: isk(npk)
+  !! spin of the current kipoint
+  INTEGER, ALLOCATABLE :: isk(:)
   !! for each k-point: 1=spin up, 2=spin down
   REAL(DP),ALLOCATABLE  :: local_charges(:), local_mag(:,:)
   !! used to store the local charges and magnetizatiom computed in report_mag 

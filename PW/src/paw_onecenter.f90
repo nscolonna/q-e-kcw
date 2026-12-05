@@ -2276,7 +2276,7 @@ MODULE paw_onecenter
     USE kinds,             ONLY : DP
     USE constants,         ONLY : eps12
     USE lsda_mod,          ONLY : nspin
-    USE noncollin_module,  ONLY : ux, nspin_gga, nspin_mag
+    USE noncollin_module,  ONLY : ux, ux_computed, nspin_gga, nspin_mag
     USE atom,              ONLY : g => rgrid
     USE io_global,         ONLY : stdout
     !
@@ -2299,6 +2299,8 @@ MODULE paw_onecenter
     INTEGER :: im_sum
     !
     IF (nspin /= 4) CALL errore( 'compute_rho_spin_lm', 'called in the wrong case', 1 )
+    IF ( .NOT. ux_computed ) CALL errore( 'compute_rho_spin_lm', &
+         'GGA quantization axis (ux, lsign) not set: call compute_ux first', 1 )
     !
     im_sum = nx_loc*i%m
     !
@@ -2411,7 +2413,7 @@ MODULE paw_onecenter
     ALLOCATE( v_rad(i%m,nx_loc,nspin), g_rad(i%m,nx_loc,nspin) )
     !
     !$acc data present_or_copy(v_lm) present_or_copyin(vout_lm,rho_lm,segni_rad,g(i%t:i%t),g(i%t)%rm2)
-    !$acc data create(rho_rad,vout_rad,v_rad,vs_rad,g_rad,g_lm,vsave_lm,gsave_lm)
+    !$acc data present_or_copyin(vs_rad,g_lm) create(rho_rad,vout_rad,v_rad,g_rad,vsave_lm,gsave_lm)
     !$acc kernels
     v_rad = 0.0_dp
     g_rad = 0.0_dp
@@ -2443,7 +2445,7 @@ MODULE paw_onecenter
        ENDDO
     ENDDO
     !
-    !$acc update self(vs_rad)
+    !$acc update self(vs_rad(:,ix_s:ix_e,i%a))
     !
     IF (with_small_so) CALL compute_g( i, v_rad, g_rad )
     !
@@ -2484,7 +2486,7 @@ MODULE paw_onecenter
     USE kinds,            ONLY : DP
     USE constants,        ONLY : eps12
     USE lsda_mod,         ONLY : nspin
-    USE noncollin_module, ONLY : ux, nspin_gga
+    USE noncollin_module, ONLY : ux, ux_computed, nspin_gga
     USE atom,             ONLY : g => rgrid
     USE io_global,        ONLY : stdout
     !
@@ -2515,6 +2517,8 @@ MODULE paw_onecenter
     INTEGER :: im_sum
     !
     IF (nspin /= 4) CALL errore( 'compute_drho_spin_lm', 'called in the wrong case', 1 )
+    IF ( .NOT. ux_computed ) CALL errore( 'compute_drho_spin_lm', &
+         'GGA quantization axis (ux, lsign) not set: call compute_ux first', 1 )
     !
     !$acc data copyin( rho_lm, drho_lm ) copyout( rhoout_lm, drhoout_lm, segni_rad )
     !$acc data copyin( g(i%t:i%t), g(i%t)%rm2 )
@@ -2631,7 +2635,7 @@ MODULE paw_onecenter
     ALLOCATE( vsave_lm(i%m,i%l**2,nspin), v_rad(i%m,nx_loc,nspin) )
     !
     !$acc data present_or_copy(v_lm) present_or_copyin(vout_lm,rho_lm,segni_rad,g(i%t:i%t),g(i%t)%rm2)
-    !$acc data create(rho_rad,vout_rad,v_rad,vs_rad,vsave_lm)
+    !$acc data present_or_copyin(vs_rad) create(rho_rad,vout_rad,v_rad,vsave_lm)
     !
     !$acc kernels
     v_rad = 0.0_DP
@@ -2675,9 +2679,7 @@ MODULE paw_onecenter
          ENDIF
          !
        ENDDO
-    ENDDO   
-    !
-    !$acc update self(vs_rad)
+    ENDDO
     !
     CALL PAW_rad2lm( i, v_rad, vsave_lm, i%l, nspin )
     !

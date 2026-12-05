@@ -39,7 +39,6 @@ SUBROUTINE setup()
   !!
   USE kinds,              ONLY : DP
   USE constants,          ONLY : eps8, e2, fpi, pi, degspin
-  USE parameters,         ONLY : npk
   USE io_global,          ONLY : stdout, ionode, ionode_id
   USE io_files,           ONLY : xmlfile
   USE cell_base,          ONLY : at, bg, alat, tpiba, tpiba2, ibrav
@@ -50,7 +49,7 @@ SUBROUTINE setup()
   USE gvecw,              ONLY : gcutw, ecutwfc
   USE gvecs,              ONLY : doublegrid, gcutms, dual
   USE klist,              ONLY : xk, wk, nks, nelec, degauss, lgauss, &
-                                 ltetra, lxkcry, nkstot, &
+                                 ltetra, lxkcry, nkstot, npk, &
                                  nelup, neldw, two_fermi_energies, &
                                  tot_charge, tot_magnetization
   USE ener,               ONLY : ef, ef_up, ef_dw
@@ -61,13 +60,13 @@ SUBROUTINE setup()
   USE symm_base,          ONLY : s, t_rev, irt, nrot, nsym, invsym, nosym, &
                                  d1,d2,d3, time_reversal, sname, set_sym_bl, &
                                  find_sym, inverse_s, no_t_rev, fft_fact,  &
-                                 allfrac
+                                 allfrac, ft
   USE wvfct,              ONLY : nbnd, nbndx
   USE control_flags,      ONLY : tr2, ethr, lscf, lbfgs, lmd, david, lecrpa,  &
                                  isolve, niter, noinv, ts_vdw, tstress, &
                                  lbands, gamma_only, restart, use_spinflip, symm_by_label
   USE diag_direct,        ONLY : diag_direct_check_compat
-  USE cellmd,             ONLY : calc
+  USE cellmd,             ONLY : calc, lmovecell
   USE upf_ions,           ONLY : n_atom_wfc
   USE uspp_param,         ONLY : upf
   USE uspp,               ONLY : okvan
@@ -81,7 +80,7 @@ SUBROUTINE setup()
   USE lsda_mod,           ONLY : lsda, nspin, current_spin, isk, &
                                  starting_magnetization
   USE noncollin_module,   ONLY : noncolin, domag, npol, i_cons, m_loc, &
-                                 angle1, angle2, bfield, ux, nspin_lsda, &
+                                 bfield, nspin_lsda, &
                                  nspin_gga, nspin_mag, lspinorb, colin_mag
   USE qexsd_module,       ONLY : qexsd_readschema
   USE qexsd_copy,         ONLY : qexsd_copy_efermi
@@ -109,7 +108,7 @@ SUBROUTINE setup()
   IMPLICIT NONE
   !
   INTEGER  :: na, is, ierr, ibnd, ik, nrot_, nbnd_, nr3, nk_, natomwfc 
-  LOGICAL  :: magnetic_sym, skip_equivalence=.FALSE.
+  LOGICAL  :: magnetic_sym, berry_grid, skip_equivalence=.FALSE.
   REAL(DP) :: iocc, ionic_charge, one
   !
   TYPE(output_type)  :: output_obj 
@@ -148,6 +147,14 @@ SUBROUTINE setup()
            ecutfock = MIN(4.0_dp*ecutwfc,ecutrho)
            CALL infomsg ('setup', &
                     'Warning: ecutfock not valid for US/PAW, ignored')
+        END IF
+        ! ... the EXX stress has no augmentation terms yet
+        IF ( lmovecell ) CALL errore &
+           ('setup','stress for hybrid functionals + US/PAW not implemented',1)
+        IF ( tstress ) THEN
+           CALL infomsg ('setup', &
+                'stress for hybrid functionals + US/PAW not implemented, not computed')
+           tstress = .FALSE.
         END IF
         IF ( lmd .OR. lbfgs ) CALL errore &
            ('setup','forces for hybrid functionals + US/PAW not implemented',1)
@@ -267,20 +274,7 @@ SUBROUTINE setup()
      if (gamma_only) call errore('setup', &
                                  'gamma_only and noncolin not allowed',1)
      !
-     DO na = 1, nat
-        !
-        m_loc(1,na) = starting_magnetization(ityp(na)) * &
-                      SIN( angle1(ityp(na)) ) * COS( angle2(ityp(na)) )
-        m_loc(2,na) = starting_magnetization(ityp(na)) * &
-                      SIN( angle1(ityp(na)) ) * SIN( angle2(ityp(na)) )
-        m_loc(3,na) = starting_magnetization(ityp(na)) * &
-                      COS( angle1(ityp(na)) )
-     END DO
-     !
-     !  initialize the quantization direction for gga
-     !
-     ux=0.0_DP
-     if (xclib_dft_is('gradient')) call compute_ux(m_loc,ux,nat)
+     CALL set_m_loc_and_ux_nc( )
      !
   ELSE
      !
@@ -530,12 +524,28 @@ SUBROUTINE setup()
   magnetic_sym = noncolin .AND. domag 
   time_reversal = .NOT. noinv .AND. .NOT. magnetic_sym
   !
+  ! ... Allocate k-points. The exact k-point number depends upon symmmetry
+  ! ... and is hard to estimate a priori, so a safe overestimate is used
+  !
+  IF ( nks_start == 0 ) THEN
+     npk=nk1*nk2*nk3 
+     IF ( lberry ) npk=npk*nppstr
+  ELSE 
+     npk = nks_start*nrot
+  END IF
+  IF (lsda) npk=2*npk
+  IF ( ALLOCATED( xk ) ) DEALLOCATE(xk)
+  IF ( ALLOCATED( wk ) ) DEALLOCATE(wk)
+  ALLOCATE( xk(3,npk), wk(npk) )
+  !
   ! ... Automatic generation of k-points (if required)
+  !
+  berry_grid = lberry .AND. nks_start == 0 .AND. .NOT. ( lelfield .OR. lorbm )
   !
   IF ( nks_start == 0 ) THEN
      !
      IF (lelfield .OR. lorbm) THEN
-         !
+        !
         CALL kpoint_grid_efield (at,bg, npk, &
              k1,k2,k3, nk1,nk2,nk3, nkstot, xk, wk, nspin)
         nosym = .TRUE.
@@ -543,10 +553,7 @@ SUBROUTINE setup()
         !
      ELSE IF (lberry ) THEN
         !
-        CALL kp_strings( nppstr, gdir, nrot_, s, bg, npk, &
-                         k1, k2, k3, nk1, nk2, nk3, nkstot, xk, wk )
-        nosym = .TRUE.
-        nrot_ = 1
+        ! ... Generate Berry strings after finding the crystal symmetries.
         !
      ELSE
         !
@@ -586,8 +593,6 @@ SUBROUTINE setup()
      END IF
   END IF
   !
-  CALL add_additional_kpoints(nkstot, xk, wk)
-  !
   IF ( nat==0 ) THEN
      !
      nsym=nrot
@@ -618,12 +623,22 @@ SUBROUTINE setup()
   IF ( nsym > 1 .AND. ibrav == 0 ) CALL infomsg('setup', &
        'using ibrav=0 with symmetry is DISCOURAGED, use correct ibrav instead')
   !
+  IF ( berry_grid ) THEN
+     CALL kp_strings( nppstr, gdir, nsym, time_reversal, s, t_rev, ft, bg, npk, &
+                      k1, k2, k3, nk1, nk2, nk3, nkstot, xk, wk )
+  END IF
+  !
+  CALL add_additional_kpoints(nkstot, npk, xk, wk)
+  !
   ! ... Input k-points are assumed to be  given in the IBZ of the Bravais
   ! ... lattice, with the full point symmetry of the lattice.
   ! ... If some symmetries of the lattice are missing in the crystal,
   ! ... "irreducible_BZ" computes the missing k-points.
   !
-  IF ( .NOT. lbands ) THEN
+  ! ... Berry strings already use crystal symmetries: preserve their order
+  ! ... and weights instead of unfolding individual points.
+  !
+  IF ( .NOT. lbands .AND. .NOT. berry_grid ) THEN
      CALL irreducible_BZ (nrot_, s, nsym, time_reversal, &
                           magnetic_sym, at, bg, npk, nkstot, xk, wk, t_rev )
   ELSE
@@ -654,6 +669,7 @@ SUBROUTINE setup()
      !
   END IF
   !
+  IF ( ALLOCATED (isk) ) DEALLOCATE(isk)
   IF ( lsda ) THEN
      !
      ! ... LSDA case: two different spin polarizations,
@@ -661,26 +677,29 @@ SUBROUTINE setup()
      !
      if (nspin /= 2) call errore ('setup','nspin should be 2; check iosys',1)
      !
+     ALLOCATE ( isk(2*nkstot) )
      CALL set_kup_and_kdw( xk, wk, isk, nkstot, npk )
-     !
-  ELSE IF ( noncolin ) THEN
-     !
-     ! ... noncolinear magnetism: potential and charge have dimension 4 (1+3)
-     !
-     if (nspin /= 4) call errore ('setup','nspin should be 4; check iosys',1)
-     current_spin = 1
-     isk(:) = 1
      !
   ELSE
      !
-     ! ... LDA case: the two spin polarizations are identical
-     !
-     wk(1:nkstot)    = wk(1:nkstot) * degspin
      current_spin = 1
+     ALLOCATE ( isk(nkstot) )
      isk(:) = 1
      !
-     IF ( nspin /= 1 ) &
-        CALL errore( 'setup', 'nspin should be 1; check iosys', 1 )
+     IF ( noncolin ) THEN
+        !
+        ! ... noncolinear magnetism: potential and charge have dimension 4 (1+3)
+        !
+        IF (nspin /= 4) call errore ('setup','nspin should be 4; check iosys',1)
+        !
+     ELSE
+        !
+        ! ... LDA case: the two spin polarizations are identical
+        !
+        wk(1:nkstot) = wk(1:nkstot) * degspin 
+        IF (nspin /= 1) CALL errore('setup', 'nspin should be 1; check iosys',1)
+        !
+     END IF
      !
   END IF
   !

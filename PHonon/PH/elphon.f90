@@ -546,8 +546,9 @@ SUBROUTINE elphel (irr, npe, imode0, dvscfins)
            !  selfconsist term which comes from the dependence of D on
            !  V_{eff} on the bare change of the potential
            !
+           call adddvscf (ipert, ik, isolv==2)
+           !
            IF (isolv==1) THEN
-              call adddvscf (ipert, ik)
               !
               ! DFPT+U: add to dvpsi the scf part of the response
               ! Hubbard potential dV_hub
@@ -556,8 +557,6 @@ SUBROUTINE elphel (irr, npe, imode0, dvscfins)
                  IF (.NOT.trans) dnsscf(:,:,:,:,ipert) = dnsscf_all_modes(:,:,:,:,mode)
                  call adddvhubscf (ipert, ik)
               ENDIF
-           !ELSE
-            !  call adddvscf_ph_mag (ipert, ik)
            END IF
            !
            !  reset the original magnetic field if it was changed
@@ -738,12 +737,11 @@ SUBROUTINE elphsum()
   USE ions_base,   ONLY : nat, ityp, tau
   USE cell_base,   ONLY : at, bg
   USE lsda_mod,    ONLY: isk, nspin
-  USE klist,       ONLY: nks, nkstot, xk, wk, nelec
+  USE klist,       ONLY: npk, nks, nkstot, xk, wk, nelec
   USE start_k,     ONLY: nk1, nk2, nk3
-  USE symm_base,   ONLY: s, irt, nsym, invs
+  USE symm_base,   ONLY: s, irt, nsym, invs, t_rev
   USE noncollin_module, ONLY: nspin_lsda, nspin_mag
   USE wvfct,       ONLY: nbnd, et
-  USE parameters,  ONLY : npk
   USE el_phon,     ONLY : el_ph_mat, done_elph, el_ph_nsigma, el_ph_ngauss, &
                           el_ph_sigma
   USE modes,       ONLY : u, nirr
@@ -936,7 +934,7 @@ SUBROUTINE elphsum()
   ! map k-points in the IBZ to k-points in the complete uniform grid
   !
   nksfit_real=nksfit/nspin_lsda
-  call lint ( nsym, s, .true., at, bg, npk, 0,0,0, &
+  call lint ( nsym, s, .true., at, bg, nksfit, 0,0,0, &
        nk1fit,nk2fit,nk3fit, nksfit_real, xkfit, 1, nkfit, eqkfit, sfit)
   deallocate (sfit, xkfit, wkfit)
   !
@@ -1178,7 +1176,7 @@ SUBROUTINE elphsum()
      ENDIF
      xmldyn_save=xmldyn
      xmldyn=.FALSE.
-     call q2qstar_ph (dyn22, at, bg, nat, nsym, s, invs, &
+     call q2qstar_ph (dyn22, at, bg, nat, nsym, s, invs, t_rev, &
           irt, rtau, nq, sxq, isq, imq, iuelph)
      xmldyn=xmldyn_save
      if (ionode) CLOSE( UNIT = iuelph, STATUS = 'KEEP' )
