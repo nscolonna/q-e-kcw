@@ -6,7 +6,7 @@
 ! or http://www.gnu.org/copyleft/gpl.txt .
 !
 !------------------------------
- MODULE grid_module
+ MODULE kcw_ups_grid_module
 !------------------------------
   USE kinds,        ONLY : DP
   IMPLICIT NONE
@@ -129,7 +129,7 @@ END SUBROUTINE grid_build
   !
 END SUBROUTINE grid_destroy
 
-END MODULE grid_module
+END MODULE kcw_ups_grid_module
 !
 !------------------------------
 PROGRAM ups
@@ -155,7 +155,7 @@ PROGRAM ups
   USE wvfct,       ONLY : nbnd
   USE lsda_mod,    ONLY : nspin
   USE environment, ONLY : environment_start, environment_end
-  USE grid_module, ONLY : grid_build, grid_destroy
+  USE kcw_ups_grid_module, ONLY : grid_build, grid_destroy
   !
   IMPLICIT NONE
   !
@@ -362,7 +362,7 @@ SUBROUTINE photoemission_spectr_pw ( intersmear,intrasmear,nbndmin,nbndmax, &
   USE gvect,                ONLY : g
   USE klist,                ONLY : nks, xk, igk_k, ngk
   USE io_global,            ONLY : ionode, stdout
-  USE grid_module,          ONLY : nw, wgrid, grid_build, grid_destroy  
+  USE kcw_ups_grid_module,          ONLY : nw, wgrid, grid_build, grid_destroy  
   USE mp_global,            ONLY : intra_pool_comm
   USE mp,                   ONLY : mp_sum
   !

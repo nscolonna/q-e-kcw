@@ -38,7 +38,7 @@
 CONTAINS
 
 !---------------------------------------------
-  SUBROUTINE grid_build(nw_, wmax_, wmin_, metalcalc, calculation)
+  SUBROUTINE grid_build(nw_, wmax_, wmin_, metalcalc)
   !-------------------------------------------
   !
   USE kinds,     ONLY : DP
@@ -46,7 +46,6 @@ CONTAINS
   USE wvfct,     ONLY : nbnd, wg
   USE klist,     ONLY : nks, wk, nelec
   USE lsda_mod,  ONLY : nspin
-  USE uspp,      ONLY : okvan
   !
   IMPLICIT NONE
   !
@@ -54,7 +53,6 @@ CONTAINS
   INTEGER,  INTENT(IN) :: nw_
   REAL(DP), INTENT(IN) :: wmax_ ,wmin_
   LOGICAL,  OPTIONAL, INTENT(IN) :: metalcalc
-  CHARACTER(10), INTENT(IN)      :: calculation
   !
   ! local vars
   INTEGER         :: iw,ik,i,ierr
@@ -72,10 +70,8 @@ CONTAINS
      IF ( nbnd <= nelec ) &
         CALL errore('epsilon', 'nbnd too small, increase to include unoccupied bands', 1)
   ENDIF
-  !
-  ! USPP are not implemented (dipole matrix elements are not trivial at all)
-  !
-  IF ( okvan .AND. .NOT. TRIM(calculation)=='jdos') CALL errore('grid_build','USPP are not implemented',1)
+
+
   !
   ! store data in module
   !
@@ -381,12 +377,12 @@ PROGRAM epsilon
   ! perform some consistency checks, 
   ! setup w-grid and occupation numbers
   !
-  CALL grid_build(nw, wmax, wmin, metalcalc, calculation)
+  CALL grid_build(nw, wmax, wmin, metalcalc)
   !
   ! NsC >>
   l_read_proj = .false. 
   IF (TRIM(filproj1) /= '' .AND. TRIM(filproj2) /= '') l_read_proj = .true. 
-  WRITE(stdout, '(5X, "READ PROJECTIONS FILES =", L5)'), l_read_proj
+  WRITE(stdout, '(5X, "READ PROJECTIONS FILES =", L5)') l_read_proj
   WRITE(stdout, '(5X, "PROJ FILE OCC:", A32)') TRIM(filproj1)
   WRITE(stdout, '(5X, "PROJ FILE EMP:", A32)') TRIM(filproj2)
   ! NsC <<
